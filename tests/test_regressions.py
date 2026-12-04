@@ -786,12 +786,14 @@ class RoutingPolicyTests(unittest.TestCase):
             patch.object(vpn, "_owned_management_sockets", return_value=[]),
             patch.object(vpn, "_owned_openvpn_pids", return_value=[4242]),
             patch.object(vpn.os, "kill") as kill,
+            patch.object(vpn.routing, "remove") as remove,
             patch.object(vpn, "_clear_session") as clear,
             vpn.console.capture() as out,
         ):
             vpn.disconnect()
         marker.assert_called_once()
         kill.assert_called_once_with(4242, vpn.signal.SIGTERM)
+        remove.assert_called_once()
         clear.assert_called_once()
         self.assertIn("Termination requested", out.get())
 

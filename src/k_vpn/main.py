@@ -1117,6 +1117,10 @@ def disconnect() -> None:
     # relay when the tunnel is signalled.
     _set_stop_marker()
     signalled = _stop_owned_session()
+    # A detached controller may be gone: remove our own policy rules explicitly
+    # so psiphon's preflight never sees stale rules from a dead k-vpn session.
+    # `remove` consumes undo (del-shaped) commands directly.
+    routing.remove([undo for _, undo in routing.policy_commands(routing.load_policy())])
     _clear_session()
     if signalled:
         console.print(

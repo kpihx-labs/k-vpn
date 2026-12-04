@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.7 - 2026-12-04
+
+- Move the policy window to 110+ so k-vpn rules never collide with psiphon's
+  80-102 window. A stale k-vpn rule at priority 100 previously made psiphon's
+  preflight refuse to start with "Conflicting early policy rules".
+- `disconnect` now removes its own policy rules explicitly, even when the
+  detached controller is gone, so no orphans survive a session.
+- Offline checks: 59 tests.
+
 ## 3.1.6 - 2026-12-04
 
 - Fix `disconnect` in detach mode: it no longer depends on `session.json`,
