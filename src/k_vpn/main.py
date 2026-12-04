@@ -348,27 +348,26 @@ def group_by_country(servers: list[dict[str, Any]]) -> dict[str, list[dict[str, 
 
 
 def _detach() -> None:
-    """Authenticate sudo here, then re-exec detached without --detach."""
-    if shutil.which("sudo") and os.geteuid() != 0:
-        subprocess.run(["sudo", "-v"], check=True)  # prompt in the real terminal
+    """Fork the already-connected process; the OpenVPN tunnel keeps running.
+
+    The parent exits after printing CONNECTED; the child inherits the managed
+    OpenVPN process and no longer needs sudo or a terminal.
+    """
+    child = os.fork()
+    if child != 0:
+        console.print(
+            f"Detached k-vpn PID {child}; log: {config.cache_file().parent / 'detached.log'}. "
+            "Use 'k-vpn disconnect' to stop."
+        )
+        os._exit(0)
+    os.setsid()
     log = config.cache_file().parent / "detached.log"
     log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    args = [arg for arg in sys.argv[1:] if arg not in ("-d", "--detach")]
-    environment = dict(os.environ, KVPN_DETACHED="1")
-    with log.open("ab") as stream:
-        process = subprocess.Popen(
-            [sys.argv[0], *args],
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            env=environment,
-            start_new_session=True,
-            close_fds=True,
-        )
-    console.print(
-        f"Detached k-vpn PID {process.pid}; log: {log}. Use 'k-vpn disconnect' to stop."
-    )
-    raise typer.Exit()
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    os.close(fd)
 
 
 @app.command()
@@ -428,8 +427,6 @@ def connect(
         False, "--detach", "-d", help="Background the session and free the terminal"
     ),
 ):
-    if detach:
-        _detach()
     for binary, package in (
         ("openvpn", "openvpn"),
         ("sudo", "sudo"),
@@ -493,6 +490,7 @@ def connect(
             min_speed,
             test_only,
             attempts=attempts,
+            detach=detach,
         )
         return
 
@@ -550,6 +548,7 @@ def connect(
                 min_speed=min_speed,
                 test_only=test_only,
                 attempts=attempts,
+                detach=detach,
             )
     except ValueError:
         console.print("[bold red]Invalid input.[/bold red]")
@@ -902,7 +901,11 @@ def _bench_one(server: dict[str, Any], config_dir: str, seconds: int = 6) -> flo
 
 
 def _run_session(
-    server: dict[str, Any], config_dir: str, country_name: str, min_speed: float
+    server: dict[str, Any],
+    config_dir: str,
+    country_name: str,
+    min_speed: float,
+    detach: bool = False,
 ) -> bool:
     """Final connection with optional failover monitor.
     Returns True = session finished cleanly (stop), False = failover to next server."""
@@ -933,6 +936,8 @@ def _run_session(
                 expand=False,
             )
         )
+        if detach:
+            _detach()  # prints the real child PID and frees the terminal
         if min_speed <= 0:
             process.wait()
             return _consume_stop()  # remote death = failover; operator stop = clean
@@ -1091,6 +1096,7 @@ def connect_to_country(
     min_speed: float = 0.0,
     test_only: bool = False,
     attempts: int = 5,
+    detach: bool = False,
 ):
     with config.session_directory() as directory:
         return _connect_to_country(
@@ -1101,6 +1107,7 @@ def connect_to_country(
             test_only,
             directory,
             attempts=attempts,
+            detach=detach,
         )
 
 
@@ -1112,6 +1119,7 @@ def _connect_to_country(
     test_only: bool,
     config_dir: str,
     attempts: int = 5,
+    detach: bool = False,
 ):
     """Rank servers, REAL-benchmark the top candidates, connect to the best
     measured one, and fail over automatically if it degrades."""
@@ -1229,7 +1237,9 @@ def _connect_to_country(
             f"[cyan]{ip}[/cyan] (advertised {adv:.0f} Mbps)..."
         )
         try:
-            if _run_session(best_server, config_dir, country_name, min_speed):
+            if _run_session(
+                best_server, config_dir, country_name, min_speed, detach=detach
+            ):
                 return
         except AuthenticationRequired as exc:
             console.print(f"[red]{exc}[/red]")

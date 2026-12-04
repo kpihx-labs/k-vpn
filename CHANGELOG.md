@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.4 - 2026-12-04
+
+- Fix `--detach`: fork the already-connected process instead of re-execing the
+  CLI (which lost the sudo timestamp and failed). The parent prints the same
+  OPENVPN TUNNEL ESTABLISHED panel and the real child PID; the child inherits
+  the running OpenVPN process and management socket.
+- Offline checks: 58 tests.
+
 ## 3.1.3 - 2026-12-04
 
 - Add `connect -d/--detach`: sudo is validated in the foreground, then the CLI
