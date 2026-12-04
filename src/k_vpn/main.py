@@ -347,6 +347,30 @@ def group_by_country(servers: list[dict[str, Any]]) -> dict[str, list[dict[str, 
     return grouped
 
 
+def _detach() -> None:
+    """Authenticate sudo here, then re-exec detached without --detach."""
+    if shutil.which("sudo") and os.geteuid() != 0:
+        subprocess.run(["sudo", "-v"], check=True)  # prompt in the real terminal
+    log = config.cache_file().parent / "detached.log"
+    log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    args = [arg for arg in sys.argv[1:] if arg not in ("-d", "--detach")]
+    environment = dict(os.environ, KVPN_DETACHED="1")
+    with log.open("ab") as stream:
+        process = subprocess.Popen(
+            [sys.argv[0], *args],
+            stdin=subprocess.DEVNULL,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            env=environment,
+            start_new_session=True,
+            close_fds=True,
+        )
+    console.print(
+        f"Detached k-vpn PID {process.pid}; log: {log}. Use 'k-vpn disconnect' to stop."
+    )
+    raise typer.Exit()
+
+
 @app.command()
 def connect(
     insecure: bool = typer.Option(
@@ -400,7 +424,12 @@ def connect(
         min=1,
         help="Maximum relay connection attempts (config default: 5)",
     ),
+    detach: bool = typer.Option(
+        False, "--detach", "-d", help="Background the session and free the terminal"
+    ),
 ):
+    if detach:
+        _detach()
     for binary, package in (
         ("openvpn", "openvpn"),
         ("sudo", "sudo"),
@@ -777,9 +806,12 @@ def _openvpn_start(server: dict[str, Any], config_dir: str):
         config_is_udp(ovpn_data),
         server.get("_tuning", "balanced"),
     )
-    # User-requested UX: ask interactively when needed, before the connection
-    # deadline starts; never require a separate manual sudo -v command.
-    auth = subprocess.run(["sudo", "-v"], check=False)
+    # A detached process has no terminal: use the timestamp cached by the
+    # foreground `connect -d` call instead of prompting on a closed stdin.
+    if os.environ.get("KVPN_DETACHED"):
+        auth = subprocess.run(["sudo", "-n", "true"], check=False)
+    else:
+        auth = subprocess.run(["sudo", "-v"], check=False)
     if auth.returncode:
         _cleanup_session(None, config_path, creds_path)
         return None, None, None

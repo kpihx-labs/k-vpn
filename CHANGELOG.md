@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.3 - 2026-12-04
+
+- Add `connect -d/--detach`: sudo is validated in the foreground, then the CLI
+  re-execs in a new session with logs and no terminal; `k-vpn disconnect`
+  stops it. No systemd unit involved.
+- Offline checks: 58 tests.
+
 ## 3.1.2 - 2026-12-04
 
 - Fix `disconnect`: the management SIGTERM killed OpenVPN but `_run_session`
