@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.2 - 2026-12-04
+
+- Fix `disconnect`: the management SIGTERM killed OpenVPN but `_run_session`
+  returned `False`, which the relay loop read as failover and reconnected. An
+  owned stop marker now records the operator's intent, is consumed by the
+  session as a clean stop, and is checked before any further relay attempt.
+- Offline regression covers the marker lifecycle; `make check`: 58 tests.
+
 ## 3.1.1 - 2026-12-04
 
 - Replace the owned bypass-table lookup with `goto` + an anchor rule: the old

@@ -883,9 +883,12 @@ def _run_session(
         routing_applied = routing.apply(routing.load_policy())
         process, cfg, creds = _openvpn_start(server, config_dir)
         if process is None:
-            return False
+            return _consume_stop()
         _write_session(process)
         if not _wait_connected(process, timeout=30, echo=True):
+            if _consume_stop():
+                console.print("[dim]Stopped by operator.[/dim]")
+                return True
             console.print(
                 "[yellow]Connection initialization failed; trying another relay.[/yellow]"
             )
@@ -900,7 +903,7 @@ def _run_session(
         )
         if min_speed <= 0:
             process.wait()
-            return False  # remote death should try another relay, not claim success
+            return _consume_stop()  # remote death = failover; operator stop = clean
         console.print(
             f"[dim]Explicit speed monitoring enabled: threshold {min_speed} Mbps, interval 45 s.[/dim]"
         )
@@ -908,7 +911,7 @@ def _run_session(
         while process.poll() is None:
             time.sleep(45)
             if process.poll() is not None:
-                return False
+                return _consume_stop()
             measurement = probes.measure(3, server.get("_baseline_ip"))
             if measurement.status == "EGRESS_VERIFIED":
                 console.print(
@@ -923,7 +926,7 @@ def _run_session(
                     f"[yellow]monitor: {measurement.status}, below {min_speed} Mbps ({fail_streak}/2)[/yellow]"
                 )
                 if fail_streak >= 2:
-                    return False
+                    return _consume_stop()
             else:
                 fail_streak = 0
                 console.print(f"[dim]monitor: {spd:.1f} Mbps OK[/dim]")
@@ -935,7 +938,7 @@ def _run_session(
         routing.remove(routing_applied)
         if process is not None:
             _cleanup_session(process, cfg, creds)
-    return False
+    return _consume_stop()
 
 
 def _write_session(process) -> None:
@@ -963,9 +966,43 @@ def _clear_session() -> None:
             pass
 
 
+def _set_stop_marker() -> None:
+    """Persist the operator's intent so failover cannot reconnect after `disconnect`."""
+    path = config.stop_file()
+    if path.is_symlink():
+        raise PermissionError("Refusing unsafe stop marker")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write("stop\n")
+
+
+def _stop_requested() -> bool:
+    path = config.stop_file()
+    return path.exists() and not path.is_symlink()
+
+
+def _consume_stop() -> bool:
+    """True if `disconnect` asked for a clean stop; consume the marker once."""
+    if not _stop_requested():
+        return False
+    _clear_stop_marker()
+    return True
+
+
+def _clear_stop_marker() -> None:
+    path = config.stop_file()
+    if path.exists() and not path.is_symlink():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
 @app.command()
 def disconnect() -> None:
     """Stop the owned OpenVPN session from any CLI invocation."""
+    _set_stop_marker()
     path = config.session_file()
     if not path.exists():
         console.print("No owned session; use Ctrl-C in its terminal.")
@@ -1147,7 +1184,12 @@ def _connect_to_country(
 
     # The budget counts relay attempts, not speed tests or every listed relay.
     n_try = min(attempts, len(candidates))
+    _clear_stop_marker()  # a stale marker must never block a fresh connection
     for i, best_server in enumerate(candidates[:n_try], 1):
+        if _stop_requested():
+            _clear_stop_marker()
+            console.print("[dim]Stopped by operator; no further relay attempted.[/dim]")
+            return
         ip = best_server.get("IP", "Unknown")
         adv = int(best_server.get("Speed", 0)) / 1000000
         console.print(

@@ -68,6 +68,11 @@ def session_file() -> Path:
     return runtime_dir() / "session.json"
 
 
+def stop_file() -> Path:
+    """Marker written by `disconnect` so failover never reconnects a stopped VPN."""
+    return runtime_dir() / "stop"
+
+
 def load() -> Settings:
     path = config_file()
     if not path.exists():

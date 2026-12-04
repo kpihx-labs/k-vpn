@@ -765,6 +765,22 @@ class RoutingPolicyTests(unittest.TestCase):
             self.assertEqual(undo[3], "del")
             self.assertEqual(add[4:], undo[4:])
 
+    def test_stop_marker_lifecycle(self):
+        """disconnect's marker means clean stop, never failover/reconnect."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stop"
+            with patch.object(vpn.config, "stop_file", return_value=path):
+                self.assertFalse(vpn._stop_requested())
+                vpn._set_stop_marker()
+                self.assertTrue(path.exists())
+                self.assertTrue(vpn._stop_requested())
+                self.assertTrue(vpn._consume_stop())  # first read = clean stop
+                self.assertFalse(path.exists())
+                self.assertFalse(vpn._consume_stop())  # consumed once
+                vpn._set_stop_marker()
+                vpn._clear_stop_marker()  # stale marker cleared on fresh connect
+                self.assertFalse(vpn._stop_requested())
+
     def test_empty_policy_installs_nothing(self):
         self.assertEqual(routing.session_commands({"rules": []}), [])
 
