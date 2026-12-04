@@ -884,6 +884,7 @@ def _run_session(
         process, cfg, creds = _openvpn_start(server, config_dir)
         if process is None:
             return False
+        _write_session(process)
         if not _wait_connected(process, timeout=30, echo=True):
             console.print(
                 "[yellow]Connection initialization failed; trying another relay.[/yellow]"
@@ -930,10 +931,65 @@ def _run_session(
         console.print("\n[dim]Disconnected by user.[/dim]")
         return True
     finally:
+        _clear_session()
         routing.remove(routing_applied)
         if process is not None:
             _cleanup_session(process, cfg, creds)
     return False
+
+
+def _write_session(process) -> None:
+    """Persist the owned session so a later CLI call can stop it cleanly."""
+    path = config.session_file()
+    if path.is_symlink():
+        raise PermissionError("Refusing unsafe session metadata")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    control = getattr(process, "_vpn_management_socket", None)
+    pid = getattr(process, "pid", None)
+    if type(pid) is not int or not isinstance(control, str):
+        return  # offline tests and synthetic processes own no real session
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        json.dump({"pid": pid, "control": control}, stream)
+        stream.write("\n")
+
+
+def _clear_session() -> None:
+    path = config.session_file()
+    if path.exists() and not path.is_symlink():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+@app.command()
+def disconnect() -> None:
+    """Stop the owned OpenVPN session from any CLI invocation."""
+    path = config.session_file()
+    if not path.exists():
+        console.print("No owned session; use Ctrl-C in its terminal.")
+        return
+    if path.is_symlink() or path.stat().st_uid != os.getuid():
+        raise PermissionError("Refusing unsafe session metadata")
+    data = json.loads(path.read_text())
+    control = data.get("control")
+    if not control or not os.path.exists(control):
+        console.print(
+            "[yellow]Management socket gone; session may already be stopped.[/yellow]"
+        )
+        _clear_session()
+        return
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(8)
+            connection.connect(control)
+            connection.recv(4096)
+            connection.sendall(b"signal SIGTERM\n")
+            connection.recv(4096)
+        console.print("Termination requested; routing rules roll back on exit.")
+    except OSError as exc:
+        console.print(f"[red]Management stop failed: {exc}[/red]")
 
 
 def _port_and_proto(b64_config: str) -> tuple:

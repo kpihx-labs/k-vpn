@@ -51,6 +51,23 @@ def cache_file() -> Path:
     return _xdg("XDG_CACHE_HOME", ".cache") / "measurements.json"
 
 
+def runtime_dir() -> Path:
+    """Private per-user runtime dir for the owned session descriptor."""
+    value = os.environ.get("XDG_RUNTIME_DIR", "")
+    base = Path(value) if value and Path(value).is_absolute() else Path("/tmp")
+    if (
+        not base.is_absolute()
+        or not base.is_dir()
+        or base.resolve() == Path.home().resolve()
+    ):
+        base = Path("/tmp")
+    return base / f"k-vpn-{os.getuid()}"
+
+
+def session_file() -> Path:
+    return runtime_dir() / "session.json"
+
+
 def load() -> Settings:
     path = config_file()
     if not path.exists():

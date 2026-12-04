@@ -26,6 +26,12 @@ def rendered_text(output: str) -> str:
 
 
 class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        # Offline tests must never invoke sudo ip: isolate from the user's real policy.
+        self._routing = patch.object(vpn.routing, "apply", return_value=[])
+        self._routing.start()
+        self.addCleanup(self._routing.stop)
+
     def command(self, text):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "profile.ovpn"
@@ -425,6 +431,12 @@ class XDGTests(unittest.TestCase):
 
 
 class ConnectionBehaviorTests(unittest.TestCase):
+    def setUp(self):
+        # Offline tests must never invoke sudo ip: isolate from the user's real policy.
+        self._routing = patch.object(vpn.routing, "apply", return_value=[])
+        self._routing.start()
+        self.addCleanup(self._routing.stop)
+
     def relay(self):
         return {
             "IP": "1.2.3.4",
