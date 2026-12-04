@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.5 - 2026-12-04
+
+- Fix CLI option collision: `-d` was used by `--strict-discovery` as well as
+  `--detach`, producing a Click "parameter used more than once" warning.
+  `--strict-discovery` now uses `-S/-D`, leaving `-d` for `--detach`.
+- Offline checks: 58 tests.
+
 ## 3.1.4 - 2026-12-04
 
 - Fix `--detach`: fork the already-connected process instead of re-execing the

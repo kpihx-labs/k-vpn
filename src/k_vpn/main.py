@@ -413,7 +413,7 @@ def connect(
     strict_discovery: bool | None = typer.Option(
         None,
         "--strict-discovery/--no-strict-discovery",
-        "-d/-D",
+        "-S/-D",
         help="Forbid unauthenticated HTTP relay-list mirrors",
     ),
     attempts: int | None = typer.Option(
