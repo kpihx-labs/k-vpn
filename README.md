@@ -81,6 +81,7 @@ benchmark report generation. Imports and `--help` create no application files.
 | Purpose | Default path | Lifetime |
 |---|---|---|
 | Preferences | `$HOME/.config/k-vpn/config.json` | Created once on a real CLI invocation; never overwritten automatically |
+| Routing policy | `$HOME/.config/k-vpn/routing.jsonc` | Created by `k-vpn init`; editable, replaceable with `--replace`; session-scoped |
 | Derived measurement cache | `$HOME/.cache/k-vpn/measurements.json` | Persistent, labelled observations; ten-minute display validity |
 | OpenVPN profiles, public VPN Gate credentials, control socket | `$XDG_RUNTIME_DIR/k-vpn-<random>/`, otherwise `/tmp/k-vpn-<random>/` | Private temporary directory, removed at session end |
 
@@ -98,6 +99,27 @@ The initial configuration is:
   "strict_discovery": false
 }
 ```
+
+### Routing policy — what the tunnel handles (JSONC)
+
+`k-vpn init` creates `~/.config/k-vpn/routing.jsonc` once and never overwrites it
+(`--replace` backs up the old file first). One selector per rule, order is the only
+precedence (later entries win), `!` means bypass:
+
+```jsonc
+// Handle everything except one range:
+{ "rules": [ { "dst": "*" }, { "dst": "!100.*" } ] }
+// Handle only two ranges; everything else bypasses:
+{ "rules": [ { "dst": "170*" }, { "dst": "160*" } ] }
+// Same exclusion by device name, resolved from the kernel:
+{ "rules": [ { "dst": "*" }, { "iface": "!tailscale0" } ] }
+```
+
+`dst` accepts globs and CIDR (v4/v6); `iface` accepts a device name. Bypassed
+destinations use an owned table seeded with the pre-tunnel default route — no
+external tool name or table ID. All rules and routes are session-scoped and
+removed on disconnect, Ctrl-C, failure or remote death. The shipped asset is
+empty; real policies are owned by the `k-network` skill.
 
 Explicit attempts/tuning/strict-discovery flags override these preferences. Old `bench`
 and `min_speed` keys are accepted but ignored: a previously generated config cannot

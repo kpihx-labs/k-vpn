@@ -1,0 +1,19 @@
+// Routing policy — ONLY what this VPN handles. One selector per rule.
+// Order is the ONLY precedence: entries lower in the list win.
+// '!' = do not handle (bypass): the kernel's own pre-tunnel route is used,
+// including any other interface, bridge or tool — no name or table ID here.
+//
+// Case 1 — handle everything except the 100.* range:
+//   { "rules": [ { "dst": "*" }, { "dst": "!100.*" } ] }
+//
+// Case 2 — handle only 170* and 160*; everything else bypasses:
+//   { "rules": [ { "dst": "170*" }, { "dst": "160*" } ] }
+//
+// Case 3 — same exclusion expressed by interface name instead of a range:
+//   { "rules": [ { "dst": "*" }, { "iface": "!tailscale0" } ] }
+//
+// dst accepts '*', globs ('100.*', '170*'), CIDR (v4 and v6).
+// iface accepts a device name; its prefixes are resolved from the kernel.
+{
+  "rules": []
+}

@@ -25,7 +25,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.prompt import Prompt
 from rich.table import Table
 
-from k_vpn import config, probes, profiles
+from k_vpn import config, probes, profiles, routing
 
 app = typer.Typer(help="k-vpn: Automated VPN Gate Connector", no_args_is_help=True)
 console = Console()
@@ -527,6 +527,26 @@ def connect(
 
 
 @app.command()
+def init(
+    replace: bool = typer.Option(
+        False, "--replace", help="Replace an existing routing config after backup"
+    ),
+) -> None:
+    """Create the routing policy once; edit or replace it freely afterwards."""
+    path = config.routing_file()
+    if path.exists() and not replace:
+        console.print(f"Already configured: {path}")
+        return
+    if path.exists() and replace:
+        backup = path.with_suffix(".jsonc.bak")
+        backup.write_text(path.read_text())
+        console.print(f"Previous config backed up: {backup}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.write_text(config.default_routing().read_text())
+    console.print(f"Routing policy initialized: {path}")
+
+
+@app.command()
 def doctor() -> None:
     """Check local prerequisites before a privileged OpenVPN connection."""
     checks = {
@@ -854,10 +874,16 @@ def _run_session(
 ) -> bool:
     """Final connection with optional failover monitor.
     Returns True = session finished cleanly (stop), False = failover to next server."""
-    process, cfg, creds = _openvpn_start(server, config_dir)
-    if process is None:
-        return False
+    process, cfg, creds = None, "", ""
+    routing_applied: list[list[str]] = []
     try:
+        # Owned routing resources are installed before the tunnel so the bypass
+        # table captures the pre-tunnel uplink. They are removed in the finally
+        # block on stop, Ctrl-C, failure or remote death.
+        routing_applied = routing.apply(routing.load_policy())
+        process, cfg, creds = _openvpn_start(server, config_dir)
+        if process is None:
+            return False
         if not _wait_connected(process, timeout=30, echo=True):
             console.print(
                 "[yellow]Connection initialization failed; trying another relay.[/yellow]"
@@ -904,7 +930,9 @@ def _run_session(
         console.print("\n[dim]Disconnected by user.[/dim]")
         return True
     finally:
-        _cleanup_session(process, cfg, creds)
+        routing.remove(routing_applied)
+        if process is not None:
+            _cleanup_session(process, cfg, creds)
     return False
 
 

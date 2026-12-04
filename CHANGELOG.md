@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.1.0 - 2026-12-04
+
+- Add `k-vpn init` to create the routing policy once, with `--replace` backup.
+- Routing policy is a JSONC `{ rules: [{ dst | iface }] }` list: order is the only
+  precedence, later entries win; `!prefix` / `!iface` bypass the tunnel through an
+  owned table seeded with the pre-tunnel default route. No external table name,
+  rank or version in user config.
+- `iface` prefixes are resolved from the kernel; `dst` accepts globs and CIDR v4/v6.
+- All routing resources are session-scoped and removed on stop, Ctrl-C, failure
+  or remote death. Offline regressions cover both documented cases and exact
+  inverse rollback (`make check`: 57 tests).
+
 ## 3.0.1 - 2026-10-24
 
 - Add `make purge` for the installed uv tool and k-vpn live XDG state while retaining the source checkout.

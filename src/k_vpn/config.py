@@ -26,8 +26,25 @@ def _xdg(variable: str, fallback: str) -> Path:
     return base / "k-vpn"
 
 
+RESOURCES = Path(__file__).parent / "assets"
+
+# Owned routing resources. The bypass table holds the pre-tunnel default route
+# so excluded destinations leave by the uplink, with no external table name.
+BYPASS_TABLE = "18082"
+POLICY_BASE = 99
+POLICY_MIN = 81
+
+
 def config_file() -> Path:
     return _xdg("XDG_CONFIG_HOME", ".config") / "config.json"
+
+
+def routing_file() -> Path:
+    return _xdg("XDG_CONFIG_HOME", ".config") / "routing.jsonc"
+
+
+def default_routing() -> Path:
+    return RESOURCES / "routing.jsonc"
 
 
 def cache_file() -> Path:
