@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.1.6 - 2026-12-04
+
+- Fix `disconnect` in detach mode: it no longer depends on `session.json`,
+  which can disappear while OpenVPN is still alive. It now discovers this
+  user's management sockets and OpenVPN PIDs by their owned runtime path —
+  not by uid, since OpenVPN runs as root via sudo (previous filter found
+  nothing and reported "No owned session").
+- Fix stale policy rules: `apply()` now clears each exact rule before adding
+  it and rolls back everything it installed if any add fails, so a crashed
+  session cannot leave a `priority 101` rule causing `File exists`.
+- Isolate offline tests from a real `stop` marker left by a live session.
+- Offline checks: 59 tests.
+
 ## 3.1.5 - 2026-12-04
 
 - Fix CLI option collision: `-d` was used by `--strict-discovery` as well as

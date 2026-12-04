@@ -264,11 +264,21 @@ def session_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]
 
 
 def apply(policy: dict[str, Any]) -> list[list[str]]:
-    """Install the owned plan via sudo; return exact undo commands."""
+    """Install the owned plan via sudo; return exact undo commands.
+
+    Each exact rule is removed before being added, so a stale rule from a
+    crashed session cannot make the add fail with `File exists`. If any add
+    fails, everything already installed in this call is rolled back.
+    """
     applied: list[list[str]] = []
-    for add, undo in session_commands(policy):
-        subprocess.run(["sudo", *add], check=True)
-        applied.append(undo)
+    try:
+        for add, undo in session_commands(policy):
+            subprocess.run(["sudo", *undo], check=False)  # clear stale exact rule
+            subprocess.run(["sudo", *add], check=True)
+            applied.append(undo)
+    except subprocess.CalledProcessError:
+        remove(applied)
+        raise
     return applied
 
 

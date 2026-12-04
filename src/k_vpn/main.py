@@ -6,6 +6,7 @@ import os
 import pwd
 import queue
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -1036,34 +1037,94 @@ def _clear_stop_marker() -> None:
             pass
 
 
+def _owned_management_sockets() -> list[str]:
+    """Find this user's OpenVPN management sockets, even after session.json is gone.
+
+    Ownership is established by the directory, not the socket: OpenVPN runs as
+    root via sudo, so the socket itself is root-owned and a uid check misses it.
+    """
+    me = os.getuid()
+    found: set[str] = set()
+    for base in (config.runtime_dir().parent, Path("/tmp")):
+        if not base.is_dir():
+            continue
+        for directory in base.glob("k-vpn-*"):
+            try:
+                if directory.stat().st_uid != me:
+                    continue
+                for sock in directory.glob("*.ovpn.sock"):
+                    found.add(str(sock))
+            except OSError:
+                continue
+    return sorted(found)
+
+
+def _owned_openvpn_pids() -> list[int]:
+    """Find this user's OpenVPN processes, root-owned via sudo included.
+
+    The manager runs OpenVPN through `sudo`, so /proc uid is root. Match on
+    the owned runtime path in argv instead of on the process uid.
+    """
+    prefix = str(config.runtime_dir().parent / "k-vpn-")
+    found: list[int] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (
+                (entry / "cmdline")
+                .read_bytes()
+                .replace(b"\x00", b" ")
+                .decode("utf-8", "replace")
+            )
+        except OSError:
+            continue
+        if "openvpn" in cmdline and prefix in cmdline and ".ovpn.sock" in cmdline:
+            found.append(int(entry.name))
+    return sorted(found)
+
+
+def _stop_owned_session() -> int:
+    """Signal every owned socket and process; return the number signalled."""
+    signalled = 0
+    for control in _owned_management_sockets():
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(4)
+                connection.connect(control)
+                connection.recv(4096)
+                connection.sendall(b"signal SIGTERM\n")
+                connection.recv(4096)
+            signalled += 1
+        except OSError:
+            continue
+    for pid in _owned_openvpn_pids():
+        try:
+            os.kill(pid, signal.SIGTERM)
+            signalled += 1
+        except OSError:
+            continue
+    return signalled
+
+
 @app.command()
 def disconnect() -> None:
-    """Stop the owned OpenVPN session from any CLI invocation."""
-    _set_stop_marker()
+    """Stop the owned OpenVPN session from any CLI invocation, detach included."""
     path = config.session_file()
-    if not path.exists():
-        console.print("No owned session; use Ctrl-C in its terminal.")
-        return
-    if path.is_symlink() or path.stat().st_uid != os.getuid():
+    if path.exists() and (path.is_symlink() or path.stat().st_uid != os.getuid()):
         raise PermissionError("Refusing unsafe session metadata")
-    data = json.loads(path.read_text())
-    control = data.get("control")
-    if not control or not os.path.exists(control):
+    # The stop marker prevents a live controller from failing over to another
+    # relay when the tunnel is signalled.
+    _set_stop_marker()
+    signalled = _stop_owned_session()
+    _clear_session()
+    if signalled:
         console.print(
-            "[yellow]Management socket gone; session may already be stopped.[/yellow]"
+            f"Termination requested on {signalled} owned target(s); routing rules "
+            "roll back on exit."
         )
-        _clear_session()
-        return
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(8)
-            connection.connect(control)
-            connection.recv(4096)
-            connection.sendall(b"signal SIGTERM\n")
-            connection.recv(4096)
-        console.print("Termination requested; routing rules roll back on exit.")
-    except OSError as exc:
-        console.print(f"[red]Management stop failed: {exc}[/red]")
+    else:
+        console.print("No owned OpenVPN session found; nothing to stop.")
 
 
 def _port_and_proto(b64_config: str) -> tuple:

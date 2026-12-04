@@ -31,6 +31,13 @@ class ProfileTests(unittest.TestCase):
         self._routing = patch.object(vpn.routing, "apply", return_value=[])
         self._routing.start()
         self.addCleanup(self._routing.stop)
+        # A real `stop` marker from a live session must not flip offline results.
+        self._stop_dir = tempfile.mkdtemp()
+        self._stop = patch.object(
+            vpn.config, "stop_file", return_value=Path(self._stop_dir) / "stop"
+        )
+        self._stop.start()
+        self.addCleanup(self._stop.stop)
 
     def command(self, text):
         with tempfile.TemporaryDirectory() as directory:
@@ -436,6 +443,13 @@ class ConnectionBehaviorTests(unittest.TestCase):
         self._routing = patch.object(vpn.routing, "apply", return_value=[])
         self._routing.start()
         self.addCleanup(self._routing.stop)
+        # A real `stop` marker from a live session must not flip offline results.
+        self._stop_dir = tempfile.mkdtemp()
+        self._stop = patch.object(
+            vpn.config, "stop_file", return_value=Path(self._stop_dir) / "stop"
+        )
+        self._stop.start()
+        self.addCleanup(self._stop.stop)
 
     def relay(self):
         return {
@@ -764,6 +778,22 @@ class RoutingPolicyTests(unittest.TestCase):
             self.assertEqual(add[3], "add")
             self.assertEqual(undo[3], "del")
             self.assertEqual(add[4:], undo[4:])
+
+    def test_disconnect_without_session_file_still_signals(self):
+        """Detach can lose session.json; owned sockets/PIDs must still be found."""
+        with (
+            patch.object(vpn, "_set_stop_marker") as marker,
+            patch.object(vpn, "_owned_management_sockets", return_value=[]),
+            patch.object(vpn, "_owned_openvpn_pids", return_value=[4242]),
+            patch.object(vpn.os, "kill") as kill,
+            patch.object(vpn, "_clear_session") as clear,
+            vpn.console.capture() as out,
+        ):
+            vpn.disconnect()
+        marker.assert_called_once()
+        kill.assert_called_once_with(4242, vpn.signal.SIGTERM)
+        clear.assert_called_once()
+        self.assertIn("Termination requested", out.get())
 
     def test_stop_marker_lifecycle(self):
         """disconnect's marker means clean stop, never failover/reconnect."""
