@@ -16,6 +16,7 @@ from typing import Any
 from k_vpn import config
 
 SELECTOR_KEYS = ("dst", "iface")
+SKIP_PRIORITY = config.POLICY_BASE + 2  # just past the owned terminator
 
 
 def strip_jsonc(text: str) -> str:
@@ -143,6 +144,36 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
     """
     commands: list[tuple[list[str], list[str]]] = []
     rules = policy["rules"]
+    if rules:
+        # goto needs a rule at its target priority. suppress_prefixlength 1
+        # ignores the uplink default AND OpenVPN's /1 routes, letting the kernel
+        # continue to other tools' rules (Tailscale table, Docker, ...) — agnostic.
+        for family in ("-4", "-6"):
+            anchor = [
+                "ip",
+                family,
+                "rule",
+                "add",
+                "priority",
+                str(SKIP_PRIORITY),
+                "lookup",
+                "main",
+                "suppress_prefixlength",
+                "1",
+            ]
+            undo = [
+                "ip",
+                family,
+                "rule",
+                "del",
+                "priority",
+                str(SKIP_PRIORITY),
+                "lookup",
+                "main",
+                "suppress_prefixlength",
+                "1",
+            ]
+            commands.append((anchor, undo))
     for index, rule in enumerate(rules):
         pref = config.POLICY_BASE - index
         if pref < config.POLICY_MIN:
@@ -152,7 +183,7 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
             prefixes, negate = parse_dst(raw)
         else:
             prefixes, negate = interface_prefixes(raw.lstrip("!")), raw.startswith("!")
-        table = config.BYPASS_TABLE if negate else "main"
+        action = ["goto", str(SKIP_PRIORITY)] if negate else ["lookup", "main"]
         for prefix in prefixes:
             family = "-4" if ":" not in prefix else "-6"
             selector = ["to", prefix]
@@ -164,8 +195,7 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
                 "priority",
                 str(pref),
                 *selector,
-                "lookup",
-                table,
+                *action,
             ]
             undo = [
                 "ip",
@@ -175,12 +205,11 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
                 "priority",
                 str(pref),
                 *selector,
-                "lookup",
-                table,
+                *action,
             ]
             commands.append((add, undo))
     if rules:
-        # Unlisted traffic bypasses the tunnel via the owned default route.
+        # Unlisted traffic bypasses the tunnel the same way as exclusions.
         for family in ("-4", "-6"):
             add = [
                 "ip",
@@ -189,8 +218,8 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
                 "add",
                 "priority",
                 str(config.POLICY_BASE + 1),
-                "lookup",
-                config.BYPASS_TABLE,
+                "goto",
+                str(SKIP_PRIORITY),
             ]
             undo = [
                 "ip",
@@ -199,8 +228,8 @@ def policy_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]]
                 "del",
                 "priority",
                 str(config.POLICY_BASE + 1),
-                "lookup",
-                config.BYPASS_TABLE,
+                "goto",
+                str(SKIP_PRIORITY),
             ]
             commands.append((add, undo))
     return commands
@@ -230,10 +259,6 @@ def session_commands(policy: dict[str, Any]) -> list[tuple[list[str], list[str]]
     commands: list[tuple[list[str], list[str]]] = []
     if not policy["rules"]:
         return commands
-    for family in ("-4", "-6"):
-        add = default_route_command(family)
-        if add:
-            commands.append((add, add[:3] + ["del"] + add[4:]))
     commands.extend(policy_commands(policy))
     return commands
 

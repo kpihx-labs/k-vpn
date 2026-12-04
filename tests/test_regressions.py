@@ -725,7 +725,7 @@ class RoutingPolicyTests(unittest.TestCase):
         ]
         wildcard = next(c for c in adds if "0.0.0.0/0" in c)
         excluded = next(c for c in adds if "100.0.0.0/8" in c)
-        self.assertIn(config.BYPASS_TABLE, excluded)
+        self.assertIn("goto", excluded)
         self.assertIn("main", wildcard)
         self.assertGreater(
             int(wildcard[wildcard.index("priority") + 1]),
@@ -743,7 +743,7 @@ class RoutingPolicyTests(unittest.TestCase):
             {c[c.index("to") + 1] for c in adds if "to" in c},
             {"170.0.0.0/8", "160.0.0.0/8"},
         )
-        self.assertTrue(any("lookup" in c and config.BYPASS_TABLE in c for c in adds))
+        self.assertTrue(any("goto" in c for c in adds))
 
     def test_iface_rule_resolves_kernel_prefixes(self):
         with patch.object(
@@ -755,18 +755,15 @@ class RoutingPolicyTests(unittest.TestCase):
                     {"rules": [{"iface": "!any-interface"}]}
                 )
             ]
-        self.assertEqual(len(adds), 3)  # one explicit bypass + two terminators
-        self.assertTrue(
-            any("10.10.10.0/24" in c and config.BYPASS_TABLE in c for c in adds)
-        )
+        self.assertTrue(any("suppress_prefixlength" in c for c in adds))
+        self.assertTrue(any("10.10.10.0/24" in c and "goto" in c for c in adds))
 
     def test_session_rules_are_all_reversible(self):
-        with patch.object(routing, "default_route_command", return_value=None):
-            for add, undo in routing.session_commands({"rules": [{"dst": "!100.*"}]}):
-                self.assertEqual(add[:3], undo[:3])
-                self.assertEqual(add[3], "add")
-                self.assertEqual(undo[3], "del")
-                self.assertEqual(add[4:], undo[4:])
+        for add, undo in routing.session_commands({"rules": [{"dst": "!100.*"}]}):
+            self.assertEqual(add[:3], undo[:3])
+            self.assertEqual(add[3], "add")
+            self.assertEqual(undo[3], "del")
+            self.assertEqual(add[4:], undo[4:])
 
     def test_empty_policy_installs_nothing(self):
         self.assertEqual(routing.session_commands({"rules": []}), [])

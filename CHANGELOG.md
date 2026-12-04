@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.1 - 2026-12-04
+
+- Replace the owned bypass-table lookup with `goto` + an anchor rule: the old
+  table held only the uplink default, so tailnet destinations never reached the
+  Tailscale table. Verified live: `ip route get` → `tailscale0 table 52`, fresh
+  SSH to PVE OK, public egress 219.100.37.234 (Japan).
+- Offline regressions updated; `make check`: 57 tests.
+
 ## 3.1.0 - 2026-12-04
 
 - Add `k-vpn init` to create the routing policy once, with `--replace` backup.
